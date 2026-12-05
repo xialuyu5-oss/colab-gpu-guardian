@@ -1,0 +1,22 @@
+{
+  "keepalive": {
+    "mode": "idle_stop",
+    "schedule": {
+      "enabled": false,
+      "auto_grab_in_window": true,
+      "auto_release_outside_window": false
+    }
+  },
+  "cost_guard": {
+    "enabled": true,
+    "min_compute_units_balance": 200.0,
+    "alert_balance_threshold": 300.0,
+    "max_daily_compute_units": 120.0,
+    "max_session_hours": 10.0,
+    "idle_auto_release": {
+      "enabled": true,
+      "idle_minutes": 45,
+      "regrab_after_idle_release": false
+    }
+  }
+}

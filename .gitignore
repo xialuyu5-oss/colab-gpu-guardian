@@ -1,0 +1,19 @@
+# Local user configuration & state (never commit personal secrets or tunnel endpoints)
+config/config.local.json
+config/*.local.json
+state/
+*.log
+*.pid
+*.tmp
+.env
+.env.*
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*.pyo
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+desktop.ini

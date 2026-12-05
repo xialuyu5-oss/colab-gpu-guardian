@@ -1,0 +1,66 @@
+{
+  "gpu": {
+    "order": ["G4", "A100", "L4"],
+    "session_prefix": "llm",
+    "adopt_orphans": true,
+    "keepalive_seconds": 60,
+    "grab_retry_seconds": 30
+  },
+  "model": {
+    "repo_id": "Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE",
+    "served_model_name": "qwen4-35b-a3b",
+    "port": 8000,
+    "min_vram_gb": 44.0,
+    "vllm": {
+      "gpu_memory_utilization": 0.85,
+      "max_model_len": 262144,
+      "kv_cache_dtype": "fp8",
+      "engram_cpu_offload": true,
+      "enable_prefix_caching": true,
+      "mtp_tokens": 1,
+      "tool_call_parser": "qwen4",
+      "reasoning_parser": "qwen4",
+      "rust_frontend": true,
+      "auto_ptx_fallback": true,
+      "attention_backend": "TRITON_ATTN",
+      "mm_encoder_attn_backend": "TORCH_SDPA",
+      "moe_backend": "triton"
+    }
+  },
+  "keepalive": {
+    "mode": "hybrid",
+    "schedule": {
+      "enabled": true,
+      "timezone_offset_hours": 8,
+      "windows": [
+        {
+          "days": [1, 2, 3, 4, 5, 6, 7],
+          "start": "09:00",
+          "end": "23:30"
+        }
+      ],
+      "auto_grab_in_window": true,
+      "auto_release_outside_window": true,
+      "grace_if_active_requests": true,
+      "reset_standby_on_new_window": true
+    }
+  },
+  "cost_guard": {
+    "enabled": true,
+    "min_compute_units_balance": 200.0,
+    "alert_balance_threshold": 300.0,
+    "max_daily_compute_units": 120.0,
+    "max_session_hours": 10.0,
+    "idle_auto_release": {
+      "enabled": true,
+      "idle_minutes": 45,
+      "regrab_after_idle_release": false
+    }
+  },
+  "output": {
+    "endpoint_config_path": "~/.colab-gpu-guardian/endpoint.json",
+    "state_path": "~/.colab-gpu-guardian/state.json",
+    "log_path": "./guardian.log",
+    "desktop_notifications": true
+  }
+}
