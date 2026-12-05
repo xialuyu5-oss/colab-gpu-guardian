@@ -1,148 +1,156 @@
 # colab-gpu-guardian
 
-可配置的 **Google Colab GPU 自动抢卡、长效保活、防烧费熔断、vLLM 自动部署与实时吞吐监控** 套件，内置适配 `Qwen4-35B-A3B` 与多卡推理的最适选型指南。
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-> 解决的核心痛点：既要无人值守时能自动抢卡、掉线重拉并维持 60s 内外双心跳保活，又要防止人不在或空闲时持续扣算力点把账户烧穿。
+> **Joint participation.** ChatGPT, Grok Build, Devin, and Antigravity worked on this project together. The maintainer set the goals, reviewed the results, and decided what to keep. This is an independent project, not an official product of OpenAI, xAI, Cognition, or Google.
 
----
+![GPU Guardian overview: grab, heartbeat, cost guard, and release around a GPU](docs/images/colab-guardian-map.jpg)
 
-## 策略架构总览
+*Overview illustration, not a screenshot of Colab. The diagram under it is the order the policy actually uses.*
+
+![The cost guard answers before a GPU is kept, released, or grabbed](docs/diagrams/cost-guard.svg)
+
+A configurable kit for **grabbing a Google Colab GPU, keeping the session alive, cutting spend before it runs away, deploying vLLM, and watching throughput**. It includes a selection guide for `Qwen4-35B-A3B` and for multi-GPU inference.
+
+> The tension it is built for: an unattended machine should grab a GPU, reconnect after a drop, and keep a 60-second heartbeat inside and outside the session, without burning the account while nobody is using it.
+
+## How a tick is decided
 
 ```mermaid
 flowchart TD
-    T["定时轮询 (60s 心跳 / 30s 抢卡)"] --> S{"存在受管 GPU 会话?"}
-    S -- "孤立算力 (?)" --> AD["adopt_orphan.py 自动认领"] --> CG
-    S -- "是" --> HB["remote_heartbeat.py\n写 /content/client_hb + 采集 /metrics"]
-    HB --> CG{"Cost Guard 成本熔断检查\n余额 >= 下限 且 今日消耗 < 上限?"}
-    S -- "否" --> CG0{"Cost Guard 熔断?"}
+    T["Poll on a timer (60s heartbeat / 30s grab)"] --> S{"Managed GPU session?"}
+    S -- "Orphan compute" --> AD["adopt_orphan.py claims it"] --> CG
+    S -- "Yes" --> HB["remote_heartbeat.py\nwrite /content/client_hb and scrape /metrics"]
+    HB --> CG{"Cost guard\nbalance at or above the floor, and today's spend under the cap?"}
+    S -- "No" --> CG0{"Cost guard open?"}
 
-    CG -- "超限" --> RB["RELEASE_BUDGET: 立即停卡\n状态 -> HALTED_BUDGET"]
-    CG0 -- "超限" --> WB["WAIT_BUDGET: 停止抢卡"]
+    CG -- "Over limit" --> RB["RELEASE_BUDGET: stop now\nstate -> HALTED_BUDGET"]
+    CG0 -- "Over limit" --> WB["WAIT_BUDGET: stop grabbing"]
 
-    CG -- "正常" --> MD{"时长超限 / 超出工作时段?"}
-    MD -- "是且无活跃请求(或忽略宽限)" --> RS["RELEASE_SCHEDULE / RELEASE_MAX_DURATION"]
-    MD -- "否" --> ID{"空闲自动释放开启 且\n连续 idle_minutes 无请求/无新Token?"}
-    ID -- "是" --> RI["RELEASE_IDLE\n状态 -> STANDBY_IDLE (不再自动重抢)"]
-    ID -- "否" --> KA["KEEPALIVE: 校验公网隧道\n异常则触发自愈重部署"]
+    CG -- "Open" --> MD{"Past the duration cap or outside working hours?"}
+    MD -- "Yes, and no active request (or grace ignored)" --> RS["RELEASE_SCHEDULE / RELEASE_MAX_DURATION"]
+    MD -- "No" --> ID{"Idle release is on, and\nidle_minutes passed with no request and no new tokens?"}
+    ID -- "Yes" --> RI["RELEASE_IDLE\nstate -> STANDBY_IDLE (do not grab again)"]
+    ID -- "No" --> KA["KEEPALIVE: check the public tunnel\nredeploy if it is unhealthy"]
 
-    CG0 -- "正常" --> ST{"状态为 STANDBY_IDLE\n或处于非工作时段?"}
-    ST -- "是" --> WS["WAIT_STANDBY / WAIT_SCHEDULE"]
-    ST -- "否" --> GR["GRAB: 按 gpu.order 顺序抢卡\n成功 -> deploy_vllm_remote.py + Cloudflare 隧道"]
+    CG0 -- "Open" --> ST{"STANDBY_IDLE, or outside working hours?"}
+    ST -- "Yes" --> WS["WAIT_STANDBY / WAIT_SCHEDULE"]
+    ST -- "No" --> GR["GRAB: walk gpu.order\non success, deploy_vllm_remote.py and a Cloudflare tunnel"]
 ```
 
----
+## Four built-in presets, plus the default mix
 
-## 三套内置预设（加默认混合智能模式）
+Switch by editing `config/config.local.json` or by passing `-Preset <name>`:
 
-通过修改 `config/config.local.json` 或传入 `-Preset <name>` 一键切换：
-
-| 模式 / 预设 | 适用场景 | 定时窗口 (`09:00–23:30`) | 空闲自动释放 (`45m`) | 余额/单日熔断保护 |
+| Mode / preset | Use it when | Window (`09:00–23:30`) | Idle release (`45m`) | Balance and daily cap |
 |---|---|---|---|---|
-| **`hybrid`（默认 `config.example.json`）** | 个人主力开发（兼顾响应与省钱） | 开启（窗口外有活跃请求宽限等待） | 开启（停卡后进 `STANDBY_IDLE` 防死循环重抢） | 强制开启 |
-| **`always_on`** (`-Preset always_on`) | 24/7 长期保活服务 / 持续压测 | 关闭 | 关闭 | **依然开启**（余额底线 + 单日预算 + 单次上限兜底） |
-| **`idle_stop`** (`-Preset idle_stop`) | 随用随开、用完忘关自动停卡 | 关闭 | 开启（45 分钟无推理即停卡） | 强制开启 |
-| **`work_hours`** (`-Preset work_hours`) | 固定白天开机、深夜自动释卡 | 开启（跨新窗口自动重置待机并抢卡） | 关闭（窗口内一直保活） | 强制开启 |
+| **`hybrid`** (default, `config.example.json`) | Day-to-day work that should stay responsive and cheap | On (an active request can wait out the window) | On (after stop, `STANDBY_IDLE` blocks a grab loop) | Always on |
+| **`always_on`** (`-Preset always_on`) | A long-lived service or a soak test | Off | Off | **Still on** (floor, daily budget, and a per-session cap) |
+| **`idle_stop`** (`-Preset idle_stop`) | Open it to work, and let it stop if you forget | Off | On (no inference for 45 minutes releases the GPU) | Always on |
+| **`work_hours`** (`-Preset work_hours`) | Daytime only, released overnight | On (a new window clears standby and grabs again) | Off (kept alive for the whole window) | Always on |
 
-### 四重防烧费护栏（Cost Guard）
-1. **余额硬熔断（`min_compute_units_balance`）**：一旦 `colab usage` 余额低于底线（默认 `200.0`），立即停卡进入 `HALTED_BUDGET` 并拒绝再抢。
-2. **单日消耗上限（`max_daily_compute_units`）**：按本地日期跟踪当日累计消耗算力点（支持识别日内充值不误判），达到预算上限（默认 `120.0`）自动熔断。
-3. **空闲自动停卡 + 防重抢锁（`idle_auto_release`）**：每次心跳同时拉取 vLLM `/metrics` 的 `running` / `waiting` 与累计 Token 数；无活跃请求且连续 `idle_minutes` 无新 Token 生成时自动释放 GPU，并置为 `STANDBY_IDLE`（**不会刚释放 30 秒后又自动抢回来**），直到手动 `--wake` 或跨入下一个定时窗口才会恢复抢卡。
-4. **优雅停卡宽限（`grace_if_active_requests`） & 最长连续运行兜底（`max_session_hours`）**：到达下班时间但还有请求正在输出时先等待跑完再释卡；单实例超过最大连续时长强制回收防止失控挂载。
+### Four spend rails (Cost Guard)
 
----
+1. **Balance floor (`min_compute_units_balance`).** When `colab usage` drops below the floor (default `200.0`), the session stops, the state becomes `HALTED_BUDGET`, and further grabs are refused.
+2. **Daily cap (`max_daily_compute_units`).** Spend is tracked on the local date. A top-up during the day is recognized, so it is not mistaken for a reset. The default cap is `120.0`.
+3. **Idle release, then a lock against grabbing it straight back (`idle_auto_release`).** Each heartbeat reads vLLM `/metrics` for `running`, `waiting`, and the token counters. With no active request and no new tokens for `idle_minutes`, the GPU is released and the state becomes `STANDBY_IDLE`. It does not grab again 30 seconds later. Grabbing resumes on `--wake`, or when the next scheduled window opens.
+4. **Grace for a live request (`grace_if_active_requests`) and a maximum continuous run (`max_session_hours`).** If the window ends while a request is still streaming, the session waits for that request, then releases. A single instance past the maximum runtime is reclaimed.
 
-## 快速开始（Windows + `colab-cli`）
+## Start here (Windows + `colab-cli`)
 
-### 前置准备
-1. 安装并登录 Google 官方 [colab-cli](https://pypi.org/project/google-colab-cli/)（确保终端可执行 `colab usage` 与 `colab sessions`）。
-2. 本地安装 **Python 3.10+** 与 **PowerShell 5.1+**。
+### Before you run it
 
-### 5 步启用
+1. Install and sign in to the official [colab-cli](https://pypi.org/project/google-colab-cli/), so `colab usage` and `colab sessions` work in the terminal.
+2. Install **Python 3.10+** and **PowerShell 5.1+**.
+
+### Five steps
+
 ```powershell
-# 1. 克隆仓库
+# 1. Clone
 git clone https://github.com/xialuyu5-oss/colab-gpu-guardian.git
 cd colab-gpu-guardian
 
-# 2. 复制并按需修改本地配置（config.local.json 已被 .gitignore 忽略，不会误提交）
+# 2. Local config. config.local.json is gitignored.
 copy config\config.example.json config\config.local.json
 
-# 3. 验证配置合法性
+# 3. Check that the config parses
 python scripts\policy_engine.py --config config\config.local.json --validate
 
-# 4. 单轮 Dry-Run 验证策略决策（不实际买卡/停卡）
+# 4. One dry-run tick. This does not buy or stop a GPU.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\colab_guardian.ps1 -Once -DryRun
 
-# 5. 启动后台守护（或切换预设：-Preset always_on / idle_stop / work_hours）
+# 5. Start the daemon, or pass -Preset always_on / idle_stop / work_hours
 scripts\windows\start-guardian.cmd
 ```
 
-### 常用控制命令
-- **手动唤醒待机态（从 `STANDBY_IDLE` 恢复抢卡）**：
+### Commands you will actually use
+
+- **Wake a standby session** (`STANDBY_IDLE` may grab again):
+
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\colab_guardian.ps1 -Wake -Once
   ```
-- **停止守护（不关 Colab 卡 / 连卡一起释放）**：
+
+- **Stop the daemon.** The second form also releases the Colab GPU:
+
   ```cmd
   scripts\windows\stop-guardian.cmd
   scripts\windows\stop-guardian.cmd --release
   ```
-- **注册 Windows 开机自启计划任务**：
+
+- **Register a sign-in task:**
+
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install-task.ps1 -TaskName "ColabGpuGuardian"
   ```
 
----
+## Live inference board (`/metrics` follow mode)
 
-## 实时推理看板（`/metrics` Follow Mode）
-
-无需占用 Colab Jupyter 内核，本地每 2 秒自动读取 `endpoint.json` 的最新公网隧道拉取 Prometheus `/metrics`：
+This does not take the Colab Jupyter kernel. Every 2 seconds it reads the current public tunnel from `endpoint.json` and pulls Prometheus `/metrics`:
 
 ```cmd
 scripts\windows\watch-metrics.cmd
 ```
 
-支持实时显示：
-- `Running` / `Waiting` 并发与 **KV Pool 占用率进度条**
-- 瞬时输入/输出 `tok/s`、累计 `cached` vs `computed` Prompt Tokens
-- **Prefix Cache 命中率** & **MTP 投机解码接受率（tok/step）**
-- **TTFT（首字延迟）**、步间 ITL 与近 8 个活动窗口波动历史
+The board shows:
 
-支持附加参数：`--interval 1`、`--once`、`--scroll`、`--url https://...`。
+- `Running` / `Waiting`, and a bar for KV pool use
+- Instant input and output `tok/s`, plus cumulative `cached` and `computed` prompt tokens
+- Prefix-cache hit rate, and MTP speculative-decode acceptance (`tok/step`)
+- TTFT, inter-token latency, and the last eight active windows
 
----
+Extra flags: `--interval 1`, `--once`, `--scroll`, `--url https://...`.
 
-## 配置与最适模型选型
+## Config and which model fits
 
-- 详细配置字段见 [`config/config.example.json`](config/config.example.json) 与 [`config/presets/`](config/presets/)。
-- **Colab G4 / A100 / L4** 以及 **本地 2×RTX 3090 NVLink（标准版 & 破限版）** 的模型选型、Engram CPU Offload 原理与并发显存估算，请阅读 [**`docs/MODEL_SELECTION_GUIDE.md`**](docs/MODEL_SELECTION_GUIDE.md)。
+- Fields live in [`config/config.example.json`](config/config.example.json) and [`config/presets/`](config/presets/).
+- Model choice for **Colab G4 / A100 / L4** and for a **local 2×RTX 3090 NVLink** pair (standard and unrestricted builds), including Engram CPU offload and a concurrency memory estimate, is in [**`docs/MODEL_SELECTION_GUIDE.md`**](docs/MODEL_SELECTION_GUIDE.md).
 
----
-
-## 目录结构
+## Layout
 
 ```text
 colab-gpu-guardian/
 ├── config/
-│   ├── config.example.json          # 默认 hybrid 混合智能配置
+│   ├── config.example.json          # default hybrid config
 │   └── presets/
-│       ├── always_on.json           # 24/7 长保活预设
-│       ├── idle_stop.json           # 空闲自动停卡防烧费预设
-│       └── work_hours.json          # 定时工作窗口预设
+│       ├── always_on.json           # stay up
+│       ├── idle_stop.json           # release when idle
+│       └── work_hours.json          # working-hours window
 ├── docs/
-│   └── MODEL_SELECTION_GUIDE.md     # Colab + 双 3090 NVLink 最适选型与并发指南
+│   └── MODEL_SELECTION_GUIDE.md     # Colab and dual 3090 NVLink notes
 ├── scripts/
-│   ├── policy_engine.py             # 策略 / 调度 / 预算状态机核心（纯 Python 标准库）
-│   ├── deploy_vllm_remote.py        # 配置驱动的 Colab 远端部署与 PTX 自动回退脚本
-│   ├── remote_heartbeat.py          # 远端 60s 内核保活 + vLLM /metrics 采样
-│   ├── adopt_orphan.py              # 孤立 Colab GPU 实例自动认领
-│   ├── watch_metrics.py             # 终端实时 /metrics Follow 看板
-│   ├── colab_guardian.ps1           # Windows 主守护循环
-│   └── windows/                     # 一键启停、开机计划任务注册与看板入口
+│   ├── policy_engine.py             # policy, schedule, and budget state machine
+│   ├── deploy_vllm_remote.py        # config-driven remote deploy, with PTX fallback
+│   ├── remote_heartbeat.py          # 60s kernel heartbeat and /metrics sample
+│   ├── adopt_orphan.py              # claim an orphan Colab GPU
+│   ├── watch_metrics.py             # terminal follow mode for /metrics
+│   ├── colab_guardian.ps1           # Windows daemon loop
+│   └── windows/                     # start, stop, sign-in task, metrics entry
 └── tests/
-    └── test_policy_engine.py        # 状态机 / 跨午夜窗口 / 预算熔断 / 防重抢死循环测试
+    └── test_policy_engine.py        # state machine, midnight window, budget halt, no grab loop
 ```
 
-## 测试
+## Tests
 
 ```powershell
 python -m unittest discover -s tests -v

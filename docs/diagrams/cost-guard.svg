@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="340" viewBox="0 0 1080 340" role="img">
+  <title>Colab GPU Guardian decision order</title>
+  <desc>Every tick reaches the cost guard before a session is kept, released, or grabbed.</desc>
+  <rect width="1080" height="340" rx="22" fill="#f3f6fb"/>
+  <text x="40" y="42" fill="#142033" font-family="Segoe UI, sans-serif" font-size="20" font-weight="700">The cost guard answers first</text>
+  <text x="40" y="66" fill="#526070" font-family="Segoe UI, sans-serif" font-size="14">Balance, daily spend, idle time, and the work window are checked before a GPU changes state.</text>
+  <rect x="40" y="118" width="210" height="128" rx="16" fill="#ffffff" stroke="#d5deea"/>
+  <text x="145" y="170" text-anchor="middle" fill="#0f766e" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">Poll</text>
+  <text x="145" y="198" text-anchor="middle" fill="#526070" font-family="Segoe UI, sans-serif" font-size="14">Heartbeat 60s</text>
+  <text x="145" y="220" text-anchor="middle" fill="#526070" font-family="Segoe UI, sans-serif" font-size="14">Grab check 30s</text>
+  <rect x="310" y="104" width="250" height="156" rx="16" fill="#f0fdfa" stroke="#0f766e" stroke-width="2"/>
+  <text x="435" y="158" text-anchor="middle" fill="#0f766e" font-family="Segoe UI, sans-serif" font-size="18" font-weight="700">Cost guard</text>
+  <text x="435" y="188" text-anchor="middle" fill="#142033" font-family="Segoe UI, sans-serif" font-size="14">Balance floor</text>
+  <text x="435" y="210" text-anchor="middle" fill="#142033" font-family="Segoe UI, sans-serif" font-size="14">Daily cap</text>
+  <text x="435" y="232" text-anchor="middle" fill="#142033" font-family="Segoe UI, sans-serif" font-size="14">Idle and schedule</text>
+  <rect x="680" y="46" width="360" height="64" rx="14" fill="#ffffff" stroke="#d5deea"/>
+  <text x="704" y="74" fill="#0f766e" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">Keep</text>
+  <text x="704" y="94" fill="#526070" font-family="Segoe UI, sans-serif" font-size="13">Inside the budget, and still in use</text>
+  <rect x="680" y="138" width="360" height="64" rx="14" fill="#ffffff" stroke="#d5deea"/>
+  <text x="704" y="166" fill="#b45309" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">Release</text>
+  <text x="704" y="186" fill="#526070" font-family="Segoe UI, sans-serif" font-size="13">Over budget, idle, or outside the window</text>
+  <rect x="680" y="230" width="360" height="64" rx="14" fill="#ffffff" stroke="#d5deea"/>
+  <text x="704" y="258" fill="#0f766e" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">Grab</text>
+  <text x="704" y="278" fill="#526070" font-family="Segoe UI, sans-serif" font-size="13">Only if the guard is open and the preset allows it</text>
+  <path d="M250 182 H310" stroke="#0f766e" stroke-width="2" fill="none"/>
+  <path d="M302 176 L310 182 L302 188" fill="#0f766e"/>
+  <path d="M560 150 C620 150, 630 78, 680 78" stroke="#0f766e" stroke-width="2" fill="none"/>
+  <path d="M672 72 L680 78 L672 84" fill="#0f766e"/>
+  <path d="M560 182 C620 182, 640 170, 680 170" stroke="#0f766e" stroke-width="2" fill="none"/>
+  <path d="M672 164 L680 170 L672 176" fill="#0f766e"/>
+  <path d="M560 214 C620 214, 630 262, 680 262" stroke="#0f766e" stroke-width="2" fill="none"/>
+  <path d="M672 256 L680 262 L672 268" fill="#0f766e"/>
+</svg>
